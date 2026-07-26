@@ -1,0 +1,16 @@
+services:
+  - type: web
+    name: beyou-backend
+    runtime: docker
+    plan: free
+    envVars:
+      - key: DATABASE_URL
+        sync: false
+      - key: YOUTUBE_API_KEY
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+
+databases:
+  - name: beyou-db
+    plan: free
