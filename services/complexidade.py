@@ -16,9 +16,7 @@ Usamos o Google Gemini (gratuito, sem cartão de crédito) para a
 classificação -- ver interpretador_busca.py para mais detalhes sobre
 essa escolha.
 """
-
 from google import genai
-
 from config import config
 
 cliente_ia = genai.Client(api_key=config.GEMINI_API_KEY)
@@ -49,12 +47,10 @@ def classificar_complexidade(transcript: str) -> str:
     linguagem e evita gastar cota desnecessariamente com o texto inteiro.
     """
     amostra = _preparar_amostra(transcript)
-
     resposta = cliente_ia.models.generate_content(
-        model="gemini-2.5-flash",
+        model="gemini-flash-latest",
         contents=f"{PROMPT_SISTEMA}\n\nTranscript:\n{amostra}",
     )
-
     palavra = resposta.text.strip().lower()
     # Garantia extra: se o modelo devolver algo fora do esperado, cai em "medio"
     # em vez de quebrar o pipeline inteiro por causa de 1 vídeo malformado.
@@ -70,10 +66,8 @@ def _preparar_amostra(transcript: str, limite_caracteres: int = 4000) -> str:
     """
     if len(transcript) <= limite_caracteres:
         return transcript
-
     metade = limite_caracteres // 2
     inicio = transcript[:metade]
     meio_do_texto = len(transcript) // 2
     meio = transcript[meio_do_texto:meio_do_texto + metade]
-
     return f"{inicio}\n[...]\n{meio}"
