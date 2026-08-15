@@ -4,8 +4,10 @@ main.py
 Este é o arquivo que você roda pra ligar o backend.
 Ele:
   1. Cria as tabelas no banco (se ainda não existirem)
-  2. Liga a rota de recomendação
-  3. Sobe o servidor
+  2. Garante que existe um usuário "visitante" padrão (id=1), já que
+     ainda não temos login -- o frontend sempre manda usuario_id=1
+  3. Liga a rota de recomendação
+  4. Sobe o servidor
 
 Para rodar: veja o README.md na raiz do projeto.
 """
@@ -13,12 +15,37 @@ Para rodar: veja o README.md na raiz do projeto.
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from database import engine, Base
+from database import engine, Base, SessionLocal
+from models.usuario import Usuario
 from routers import recomendacao
 from config import config
 
 # Cria todas as tabelas no banco, caso ainda não existam
 Base.metadata.create_all(bind=engine)
+
+
+def garantir_usuario_visitante():
+    """
+    Enquanto não existe sistema de login, todo mundo que usa a
+    plataforma "empresta" a conta de um usuário visitante padrão.
+    Isso evita o erro de "usuário não encontrado" ao salvar uma busca.
+    Roda só uma vez -- se o usuário já existir, não faz nada.
+    """
+    db = SessionLocal()
+    try:
+        existe = db.query(Usuario).filter(Usuario.id == 1).first()
+        if not existe:
+            visitante = Usuario(
+                email="visitante@beyou.app",
+                nome="Visitante",
+            )
+            db.add(visitante)
+            db.commit()
+    finally:
+        db.close()
+
+
+garantir_usuario_visitante()
 
 app = FastAPI(
     title=f"{config.NOME_PLATAFORMA} — API",
