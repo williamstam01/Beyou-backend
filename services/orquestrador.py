@@ -27,6 +27,17 @@ from services.complexidade import classificar_complexidade
 from services.credibilidade import calcular_score_credibilidade_canal
 from services.ranking import calcular_ranking, selecionar_resultado_final
 
+# Enquanto o transcript continua bloqueado ao rodar em nuvem (ver
+# services/transcript.py), quase todo vídeo novo é classificado como
+# "medio" por padrão -- a classificação real não roda. Isso torna o
+# filtro por nível específico inútil na prática (compara o pedido
+# contra um banco onde quase tudo é "medio", e pode devolver 0
+# resultados). Por isso, desativamos o filtro temporariamente: o modo
+# "especifico" se comporta como o "aberto" por enquanto, garantindo
+# que o usuário sempre recebe algum resultado. Reativar assim que o
+# transcript voltar a funcionar de verdade (proxy residencial pago).
+FILTRO_POR_NIVEL_ATIVO = False
+
 
 def processar_pedido_de_recomendacao(texto_usuario: str, usuario_id: int, db: Session) -> dict:
     """
@@ -70,8 +81,9 @@ def processar_pedido_de_recomendacao(texto_usuario: str, usuario_id: int, db: Se
                 # Sem transcript disponível -- descartado do funil
                 continue
 
-        # Filtro do funil: se o modo é específico, só passam vídeos do nível pedido
-        if modo == "especifico" and video.nivel_complexidade.value != _mapear_nivel(nivel_solicitado):
+        # Filtro do funil: se o modo é específico, só passam vídeos do nível pedido.
+        # Temporariamente desativado -- ver FILTRO_POR_NIVEL_ATIVO no topo do arquivo.
+        if FILTRO_POR_NIVEL_ATIVO and modo == "especifico" and video.nivel_complexidade.value != _mapear_nivel(nivel_solicitado):
             continue
 
         candidatos_processados.append({
