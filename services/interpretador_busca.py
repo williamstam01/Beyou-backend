@@ -43,12 +43,12 @@ sem nível definido (ex: "tudo sobre citologia", "quero aprender sobre X").
 """
 
 
-def _chamar_gemini_com_retentativa(contents: str, max_tentativas: int = 3):
+def _chamar_gemini_com_retentativa(contents: str, max_tentativas: int = 5):
     """
     Chama o Gemini e, se ele responder "503 UNAVAILABLE" (sobrecarga
     temporária da Google, comum no nível gratuito), espera um pouco
     e tenta de novo -- em vez de quebrar a busca do usuário na hora.
-    Espera 2s antes da 2ª tentativa, 4s antes da 3ª.
+    Espera crescente entre tentativas: 2s, 4s, 6s, 8s.
     """
     for tentativa in range(1, max_tentativas + 1):
         try:
