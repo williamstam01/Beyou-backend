@@ -7,13 +7,16 @@ Ele:
   2. Garante que existe um usuário "visitante" padrão (id=1), já que
      ainda não temos login -- o frontend sempre manda usuario_id=1
   3. Liga a rota de recomendação
-  4. Sobe o servidor
+  4. Trata erros específicos de forma clara (ex: IA sobrecarregada)
+  5. Sobe o servidor
 
 Para rodar: veja o README.md na raiz do projeto.
 """
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from google.genai.errors import ServerError as ErroServidorGemini
 
 from database import engine, Base, SessionLocal
 from models.usuario import Usuario
@@ -60,6 +63,24 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+@app.exception_handler(ErroServidorGemini)
+async def tratar_ia_sobrecarregada(request: Request, exc: ErroServidorGemini):
+    """
+    Quando o Gemini está sobrecarregado mesmo após as retentativas
+    automáticas, devolvemos um erro 503 claro (em vez de deixar
+    estourar como "Internal Server Error" genérico) -- assim o
+    frontend consegue mostrar uma mensagem honesta pro usuário.
+    """
+    return JSONResponse(
+        status_code=503,
+        content={
+            "detail": "ia_sobrecarregada",
+            "mensagem": "Nosso serviço de IA está temporariamente sobrecarregado. Tente novamente em alguns segundos.",
+        },
+    )
+
 
 app.include_router(recomendacao.router)
 
