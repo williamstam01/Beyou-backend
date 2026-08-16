@@ -61,7 +61,7 @@ def processar_pedido_de_recomendacao(texto_usuario: str, usuario_id: int, db: Se
             id_youtube=candidato["id_youtube"]
         ).first()
 
-        if video_existente and video_existente.transcript:
+        if video_existente:
             # Já processamos esse vídeo antes -- reaproveita, não gasta de novo
             video = video_existente
         else:
