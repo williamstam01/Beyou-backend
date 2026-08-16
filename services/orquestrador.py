@@ -1,141 +1,21 @@
-"""
-services/orquestrador.py
-
-Este é o "maestro": chama cada serviço na ordem certa, exatamente
-como fechamos o pipeline:
-
-  1. Interpretar o pedido do usuário (tema + modo)
-  2. Buscar vídeos candidatos na YouTube
-  3. Funil: extrair transcript e classificar complexidade,
-     descartando quem não se encaixa (modo específico) ou
-     mantendo todos (modo aberto)
-  4. Ranking: normalizar, calcular popularidade + credibilidade + recência
-  5. Selecionar o resultado final (com diversidade, se modo aberto)
-
-Nenhuma lógica nova é criada aqui -- este arquivo só ORGANIZA a ordem
-de chamadas dos serviços que já construímos.
-"""
-
-from sqlalchemy.orm import Session
-
-from config import config
-from models import Video, Canal, Busca, Recomendacao, ModoBusca, NivelComplexidade
-from services.interpretador_busca import interpretar_busca
-from services.youtube_api import buscar_videos_candidatos, buscar_dados_canal
-from services.transcript import extrair_transcript
-from services.complexidade import classificar_complexidade
-from services.credibilidade import calcular_score_credibilidade_canal
-from services.ranking import calcular_ranking, selecionar_resultado_final
-
-
-def processar_pedido_de_recomendacao(texto_usuario: str, usuario_id: int, db: Session) -> dict:
-    """
-    Função principal chamada pela rota da API.
-    Executa o pipeline inteiro e devolve o resultado final pronto
-    para o frontend exibir.
-    """
-
-    # --- Etapa 1 e 2: entender o pedido ---
-    interpretacao = interpretar_busca(texto_usuario)
-    tema = interpretacao["tema"]
-    modo = interpretacao["modo"]
-    nivel_solicitado = interpretacao.get("nivel_solicitado")
-
-    busca = Busca(
-        usuario_id=usuario_id,
-        texto_original=texto_usuario,
-        tema_identificado=tema,
-        modo=ModoBusca(modo),
-        nivel_solicitado=nivel_solicitado,
-    )
-    db.add(busca)
-    db.commit()
-    db.refresh(busca)
-
-    # --- Etapa 3: buscar candidatos e passar pelo funil de complexidade ---
-    candidatos_brutos = buscar_videos_candidatos(tema)
-    candidatos_processados = []
-
-    for candidato in candidatos_brutos:
-        video_existente = db.query(Video).filter_by(
-            id_youtube=candidato["id_youtube"]
-        ).first()
-
-        if video_existente and video_existente.transcript:
-            # Já processamos esse vídeo antes -- reaproveita, não gasta de novo
-            video = video_existente
-        else:
-            video = _processar_video_novo(candidato, db)
-            if video is None:
-                # Sem transcript disponível -- descartado do funil
-                continue
-
-        # Filtro do funil: se o modo é específico, só passam vídeos do nível pedido
-        if modo == "especifico" and video.nivel_complexidade.value != _mapear_nivel(nivel_solicitado):
-            continue
-
-        candidatos_processados.append({
-            "video_obj": video,
-            "visualizacoes": video.visualizacoes,
-            "likes": video.likes,
-            "score_credibilidade_canal": video.canal.score_credibilidade,
-            "data_publicacao": video.data_publicacao,
-            "nivel_complexidade": video.nivel_complexidade.value,
-        })
-
-    if not candidatos_processados:
-        return {"busca_id": busca.id, "tema": tema, "modo": modo, "recomendacoes": []}
-
-    # --- Etapa 4: ranking ---
-    ranking_calculado = calcular_ranking(candidatos_processados)
-
-    # --- Etapa 5: seleção final ---
-    resultado_final = selecionar_resultado_final(
-        ranking_calculado, modo, config.QUANTIDADE_RECOMENDACOES
-    )
-
-    # --- Salvar as recomendações no banco ---
-    recomendacoes_salvas = []
-    for posicao, item in enumerate(resultado_final, start=1):
-        recomendacao = Recomendacao(
-            busca_id=busca.id,
-            video_id=item["video_obj"].id,
-            score_popularidade=item["score_popularidade"],
-            score_credibilidade=item["score_credibilidade"],
-            score_recencia=item["score_recencia"],
-            score_final=item["score_final"],
-            posicao_no_ranking=posicao,
-        )
-        db.add(recomendacao)
-        recomendacoes_salvas.append({
-            "titulo": item["video_obj"].titulo,
-            "url": item["video_obj"].url,
-            "nivel_complexidade": item["nivel_complexidade"],
-            "score_final": round(item["score_final"], 3),
-            "posicao": posicao,
-        })
-
-    db.commit()
-
-    return {
-        "busca_id": busca.id,
-        "tema": tema,
-        "modo": modo,
-        "recomendacoes": recomendacoes_salvas,
-    }
-
-
 def _processar_video_novo(candidato: dict, db: Session) -> Video | None:
     """
     Processa um vídeo que ainda não está no banco: extrai transcript,
     classifica complexidade, calcula credibilidade do canal, e salva tudo.
-    Devolve None se não for possível extrair o transcript (vídeo descartado).
+
+    Se não for possível extrair o transcript (ex: bloqueio de IP do
+    YouTube ao rodar em nuvem), o vídeo NÃO é descartado -- ele entra
+    no funil classificado como "médio" por padrão, para a busca
+    continuar devolvendo resultados mesmo quando a legenda falhar.
+    Isso é temporário: quando tivermos um proxy residencial (fase
+    futura), essa classificação volta a ser real na maioria dos casos.
     """
     transcript = extrair_transcript(candidato["id_youtube"])
-    if transcript is None:
-        return None
 
-    nivel = classificar_complexidade(transcript)
+    if transcript is not None:
+        nivel = classificar_complexidade(transcript)
+    else:
+        nivel = "medio"
 
     canal = db.query(Canal).filter_by(id_youtube=candidato["canal_id_youtube"]).first()
     if canal is None:
@@ -175,20 +55,3 @@ def _processar_video_novo(candidato: dict, db: Session) -> Video | None:
     db.refresh(video)
 
     return video
-
-
-def _mapear_nivel(nivel_solicitado: str | None) -> str:
-    """
-    Traduz o nível que o usuário pediu em linguagem livre
-    (ex: "ensino médio") para uma das 3 categorias fixas do sistema.
-    Simplificado no MVP -- pode evoluir para algo mais robusto depois.
-    """
-    if not nivel_solicitado:
-        return "medio"
-
-    nivel_lower = nivel_solicitado.lower()
-    if any(p in nivel_lower for p in ["universit", "profissional", "avanç", "especialist"]):
-        return "avancado"
-    if any(p in nivel_lower for p in ["médio", "medio", "intermedi"]):
-        return "medio"
-    return "basico"
