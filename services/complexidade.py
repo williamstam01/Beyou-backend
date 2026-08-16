@@ -16,7 +16,11 @@ Usamos o Google Gemini (gratuito, sem cartão de crédito) para a
 classificação -- ver interpretador_busca.py para mais detalhes sobre
 essa escolha.
 """
+import time
+
 from google import genai
+from google.genai.errors import ServerError
+
 from config import config
 
 cliente_ia = genai.Client(api_key=config.GEMINI_API_KEY)
@@ -38,6 +42,26 @@ universitário ou profissional).
 """
 
 
+def _chamar_gemini_com_retentativa(contents: str, max_tentativas: int = 3):
+    """
+    Chama o Gemini e, se ele responder "503 UNAVAILABLE" (sobrecarga
+    temporária da Google, comum no nível gratuito), espera um pouco
+    e tenta de novo -- em vez de quebrar a busca do usuário na hora.
+    Espera 2s antes da 2ª tentativa, 4s antes da 3ª.
+    """
+    for tentativa in range(1, max_tentativas + 1):
+        try:
+            return cliente_ia.models.generate_content(
+                model="gemini-flash-latest",
+                contents=contents,
+            )
+        except ServerError as erro:
+            if tentativa == max_tentativas:
+                raise
+            print(f"[complexidade] Gemini sobrecarregado (tentativa {tentativa}/{max_tentativas}): {erro}")
+            time.sleep(2 * tentativa)
+
+
 def classificar_complexidade(transcript: str) -> str:
     """
     Recebe o transcript do vídeo e devolve "basico", "medio" ou "avancado".
@@ -47,9 +71,8 @@ def classificar_complexidade(transcript: str) -> str:
     linguagem e evita gastar cota desnecessariamente com o texto inteiro.
     """
     amostra = _preparar_amostra(transcript)
-    resposta = cliente_ia.models.generate_content(
-        model="gemini-flash-latest",
-        contents=f"{PROMPT_SISTEMA}\n\nTranscript:\n{amostra}",
+    resposta = _chamar_gemini_com_retentativa(
+        f"{PROMPT_SISTEMA}\n\nTranscript:\n{amostra}"
     )
     palavra = resposta.text.strip().lower()
     # Garantia extra: se o modelo devolver algo fora do esperado, cai em "medio"
