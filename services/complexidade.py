@@ -52,7 +52,7 @@ def _chamar_gemini_com_retentativa(contents: str, max_tentativas: int = 5):
     for tentativa in range(1, max_tentativas + 1):
         try:
             return cliente_ia.models.generate_content(
-                model="gemini-2.5-flash-lite",
+                model="gemini-3.5-flash-lite",
                 contents=contents,
             )
         except ServerError as erro:
