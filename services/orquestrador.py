@@ -4,8 +4,10 @@ services/orquestrador.py
 Este é o "maestro": chama cada serviço na ordem certa, exatamente
 como fechamos o pipeline:
 
-  1. Interpretar o pedido do usuário (tema + modo)
-  2. Buscar vídeos candidatos na YouTube
+  1. Interpretar o pedido do usuário (tema + termo de busca + modo)
+  2. Buscar vídeos candidatos na YouTube (usando o termo de busca,
+     mais descritivo que o tema puro -- e sem Shorts quando a
+     intenção é aprender algo a fundo)
   3. Funil: extrair transcript e classificar complexidade,
      descartando quem não se encaixa (modo específico) ou
      mantendo todos (modo aberto)
@@ -49,8 +51,10 @@ def processar_pedido_de_recomendacao(texto_usuario: str, usuario_id: int, db: Se
     # --- Etapa 1 e 2: entender o pedido ---
     interpretacao = interpretar_busca(texto_usuario)
     tema = interpretacao["tema"]
+    termo_busca = interpretacao["termo_busca"]
     modo = interpretacao["modo"]
     nivel_solicitado = interpretacao.get("nivel_solicitado")
+    aceita_conteudo_curto = interpretacao.get("aceita_conteudo_curto", False)
 
     busca = Busca(
         usuario_id=usuario_id,
@@ -64,7 +68,7 @@ def processar_pedido_de_recomendacao(texto_usuario: str, usuario_id: int, db: Se
     db.refresh(busca)
 
     # --- Etapa 3: buscar candidatos e passar pelo funil de complexidade ---
-    candidatos_brutos = buscar_videos_candidatos(tema)
+    candidatos_brutos = buscar_videos_candidatos(termo_busca, aceitar_conteudo_curto=aceita_conteudo_curto)
     candidatos_processados = []
 
     for candidato in candidatos_brutos:
@@ -121,6 +125,7 @@ def processar_pedido_de_recomendacao(texto_usuario: str, usuario_id: int, db: Se
         db.add(recomendacao)
         recomendacoes_salvas.append({
             "titulo": item["video_obj"].titulo,
+            "canal": item["video_obj"].canal.nome,
             "url": item["video_obj"].url,
             "nivel_complexidade": item["nivel_complexidade"],
             "score_final": round(item["score_final"], 3),
@@ -158,56 +163,4 @@ def _processar_video_novo(candidato: dict, db: Session) -> Video | None:
 
     canal = db.query(Canal).filter_by(id_youtube=candidato["canal_id_youtube"]).first()
     if canal is None:
-        dados_canal = buscar_dados_canal(candidato["canal_id_youtube"])
-        canal = Canal(
-            id_youtube=candidato["canal_id_youtube"],
-            nome=candidato["canal_nome"],
-            numero_inscritos=dados_canal["numero_inscritos"],
-            quantidade_videos_processados=1,
-        )
-        canal.score_credibilidade = calcular_score_credibilidade_canal(
-            canal.numero_inscritos, canal.quantidade_videos_processados
-        )
-        db.add(canal)
-    else:
-        canal.quantidade_videos_processados += 1
-        canal.score_credibilidade = calcular_score_credibilidade_canal(
-            canal.numero_inscritos, canal.quantidade_videos_processados
-        )
-
-    db.commit()
-    db.refresh(canal)
-
-    video = Video(
-        id_youtube=candidato["id_youtube"],
-        titulo=candidato["titulo"],
-        url=candidato["url"],
-        data_publicacao=candidato["data_publicacao"],
-        visualizacoes=candidato["visualizacoes"],
-        likes=candidato["likes"],
-        transcript=transcript,
-        nivel_complexidade=NivelComplexidade(nivel),
-        canal_id=canal.id,
-    )
-    db.add(video)
-    db.commit()
-    db.refresh(video)
-
-    return video
-
-
-def _mapear_nivel(nivel_solicitado: str | None) -> str:
-    """
-    Traduz o nível que o usuário pediu em linguagem livre
-    (ex: "ensino médio") para uma das 3 categorias fixas do sistema.
-    Simplificado no MVP -- pode evoluir para algo mais robusto depois.
-    """
-    if not nivel_solicitado:
-        return "medio"
-
-    nivel_lower = nivel_solicitado.lower()
-    if any(p in nivel_lower for p in ["universit", "profissional", "avanç", "especialist"]):
-        return "avancado"
-    if any(p in nivel_lower for p in ["médio", "medio", "intermedi"]):
-        return "medio"
-    return "basico"
+        dados_canal = buscar_dados_canal(candidato
