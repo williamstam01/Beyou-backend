@@ -163,4 +163,57 @@ def _processar_video_novo(candidato: dict, db: Session) -> Video | None:
 
     canal = db.query(Canal).filter_by(id_youtube=candidato["canal_id_youtube"]).first()
     if canal is None:
-        dados_canal = buscar_dados_canal(candidato
+        dados_canal = buscar_dados_canal(candidato["canal_id_youtube"])
+        canal = Canal(
+            id_youtube=candidato["canal_id_youtube"],
+            nome=candidato["canal_nome"],
+            numero_inscritos=dados_canal["numero_inscritos"],
+            quantidade_videos_processados=1,
+        )
+        canal.score_credibilidade = calcular_score_credibilidade_canal(
+            canal.numero_inscritos, canal.quantidade_videos_processados
+        )
+        db.add(canal)
+    else:
+        canal.quantidade_videos_processados += 1
+        canal.score_credibilidade = calcular_score_credibilidade_canal(
+            canal.numero_inscritos, canal.quantidade_videos_processados
+        )
+
+    db.commit()
+    db.refresh(canal)
+
+    video = Video(
+        id_youtube=candidato["id_youtube"],
+        titulo=candidato["titulo"],
+        url=candidato["url"],
+        duracao_segundos=candidato.get("duracao_segundos", 0),
+        data_publicacao=candidato["data_publicacao"],
+        visualizacoes=candidato["visualizacoes"],
+        likes=candidato["likes"],
+        transcript=transcript,
+        nivel_complexidade=NivelComplexidade(nivel),
+        canal_id=canal.id,
+    )
+    db.add(video)
+    db.commit()
+    db.refresh(video)
+
+    return video
+
+
+def _mapear_nivel(nivel_solicitado: str | None) -> str:
+    """
+    Traduz o nível que o usuário pediu em linguagem livre
+    (ex: "ensino médio") para uma das 3 categorias fixas do sistema.
+    Simplificado no MVP -- pode evoluir para algo mais robusto depois.
+    """
+    if not nivel_solicitado:
+        return "medio"
+
+    nivel_lower = nivel_solicitado.lower()
+    if any(p in nivel_lower for p in ["universit", "profissional", "avanç", "especialist"]):
+        return "avancado"
+    if any(p in nivel_lower for p in ["médio", "medio", "intermedi"]):
+        return "medio"
+    return "basico"
